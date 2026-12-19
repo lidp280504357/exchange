@@ -107,17 +107,22 @@ echo "ok   ClickHouse holds exactly the events the outboxes published in the rec
 echo "== read models"
 # Trades and order changes are one row per event (a minute old, so
 # ingested); contract trades and orders share the tables with the spot ones.
+# Of the last seven days only: events and order_updates keep 15 days
+# (clickhouse 00013, M1) and lose their oldest rows a merge at a time,
+# trades keeps everything - counted whole, 716,742 trades stood against
+# 131,555 events (2026-12-19; the check had last run on 2026-10-11).
 # analytics-consumer stores a batch's events before its read models, so a
 # read between the two inserts, or behind a busy batch, can count a few
-# events without their rows yet: asked again for up to half a minute
+# events without their rows yet, and a row and its event can fall on
+# either side of the week's start: asked again for up to half a minute
 # (B63's regression saw 3 of 1.58 million once, equal a minute later).
 read_models() {
   local counts
-  counts=$(ch "SELECT
-    (SELECT count() FROM trades FINAL WHERE executed_at < now() - INTERVAL 1 MINUTE),
-    (SELECT uniqExact(event_id) FROM events WHERE topic IN ('trade.events', 'derivatives.trade.events') AND occurred_at < now() - INTERVAL 1 MINUTE),
-    (SELECT count() FROM order_updates FINAL WHERE occurred_at < now() - INTERVAL 1 MINUTE),
-    (SELECT uniqExact(event_id) FROM events WHERE topic IN ('order.events', 'derivatives.order.events') AND occurred_at < now() - INTERVAL 1 MINUTE)")
+  counts=$(ch "WITH now() - INTERVAL 7 DAY AS since, now() - INTERVAL 1 MINUTE AS until SELECT
+    (SELECT count() FROM trades FINAL WHERE executed_at >= since AND executed_at < until),
+    (SELECT uniqExact(event_id) FROM events WHERE topic IN ('trade.events', 'derivatives.trade.events') AND occurred_at >= since AND occurred_at < until),
+    (SELECT count() FROM order_updates FINAL WHERE occurred_at >= since AND occurred_at < until),
+    (SELECT uniqExact(event_id) FROM events WHERE topic IN ('order.events', 'derivatives.order.events') AND occurred_at >= since AND occurred_at < until)")
   read -r trades trade_events updates order_events <<<"$counts"
   [[ $trades == "$trade_events" && $updates == "$order_events" ]]
 }
@@ -128,7 +133,7 @@ for _ in $(seq 10); do
 done
 [[ -n $matched ]] ||
   { echo "FAIL read models: $trades trades for $trade_events trade events, $updates order changes for $order_events order events" >&2; exit 1; }
-echo "ok   $trades trades and $updates order changes, one per event"
+echo "ok   $trades trades and $updates order changes in the last seven days, one per event"
 # The wallet read models agree with wallet-service's tables on every
 # status the events report (confirmation progress is not an event). A
 # deposit of nobody (to an address no user has, booked unclaimed) has no
