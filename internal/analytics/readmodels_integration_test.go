@@ -42,7 +42,11 @@ func TestReadModels(t *testing.T) {
 	in := analytics.NewIngestor(conn, discard, prometheus.NewRegistry())
 
 	f := event.NewFactory("test", "t")
-	at := time.Date(2026, 9, 29, 3, 0, 10, 0, time.UTC)
+	// Two days ago, ten seconds into an hour: the read models keep 15 days
+	// (clickhouse 00013), and a fixed date ages out of them - the contract
+	// fills, funding and liquidations of 2026-09-29 were gone on arrival
+	// from mid-October on.
+	at := time.Now().UTC().Add(-48 * time.Hour).Truncate(time.Hour).Add(10 * time.Second)
 	var batch []kafka.Delivery
 	add := func(topic string, msg proto.Message, when time.Time) {
 		t.Helper()
@@ -66,7 +70,7 @@ func TestReadModels(t *testing.T) {
 		TimeInForce: orderv1.TimeInForce_TIME_IN_FORCE_IOC, Quantity: "1",
 	}, FrozenAsset: "ETH", FrozenAmount: "1"}, at.Add(time.Second))
 	for i, price := range []string{"0.03", "0.032", "0.029"} {
-		when := at.Add(time.Duration(i*25) * time.Second) // 03:00:10, 03:00:35, 03:01:00
+		when := at.Add(time.Duration(i*25) * time.Second) // hh:00:10, hh:00:35, hh:01:00
 		add(event.TopicTrade, &tradev1.TradeExecuted{
 			TradeId: uuid.NewString(), Symbol: "ETH-BTC", BaseAsset: "ETH", QuoteAsset: "BTC", Sequence: int64(10 + i), Price: price,
 			Quantity: "1", QuoteQuantity: price, TakerSide: orderv1.Side_SIDE_SELL, BuyerOrderId: buy, BuyerUserId: buyer,
@@ -280,7 +284,9 @@ func TestMarginReadModels(t *testing.T) {
 	}
 	in := analytics.NewIngestor(conn, discard, prometheus.NewRegistry())
 	f := event.NewFactory("test", "t")
-	at := time.Date(2026, 10, 6, 5, 0, 0, 0, time.UTC)
+	// An hour two days ago: the interest rows are kept 15 days (clickhouse
+	// 00013), so a fixed date would age out of the read model.
+	at := time.Now().UTC().Add(-48 * time.Hour).Truncate(time.Hour)
 	var batch []kafka.Delivery
 	add := func(topic string, msg proto.Message) {
 		t.Helper()
