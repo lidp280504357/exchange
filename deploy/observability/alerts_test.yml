@@ -428,7 +428,7 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, job: derivatives-service, symbol: ASTRA-USD-PERP}
             exp_annotations:
-              summary: "ASTRA-USD-PERP has been reduce-only for 10 minutes while its mark price is fresh; reduce-only is lifted by hand: check why it was degraded, then lift it (the console's contracts page, or exchangectl derivatives resume ASTRA-USD-PERP)"
+              summary: "ASTRA-USD-PERP has been reduce-only for 10 minutes while its mark price is fresh; the service does not lift this one by itself (AUTO_RESUME_AFTER is off, or its reason is not its prices): check why it was degraded, then lift it (the console's contracts page, or exchangectl derivatives resume ASTRA-USD-PERP)"
               runbook: docs/runbook/derivatives.md
 
   - interval: 1m

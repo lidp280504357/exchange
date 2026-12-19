@@ -698,7 +698,9 @@ func (s *Service) DerivativesContracts(ctx context.Context, p Principal) ([]byte
 }
 
 // LiftReduceOnly ends a contract's reduce-only (requirements §11.7: the
-// system degrades on its own, a person decides the market is sound again).
+// system degrades on its own, a person decides the market is sound again;
+// derivatives-service may lift a price outage's by itself, its
+// AUTO_RESUME_AFTER).
 func (s *Service) LiftReduceOnly(ctx context.Context, p Principal, symbol, reason string) ([]byte, error) {
 	if err := p.require(domain.PermDerivativesEdit); err != nil {
 		return nil, err

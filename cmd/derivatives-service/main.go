@@ -8,6 +8,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -59,10 +60,19 @@ type settings struct {
 	// ReconcileInterval is how often invariant 6 is checked
 	// (RECONCILE_INTERVAL).
 	ReconcileInterval time.Duration `koanf:"reconcile_interval"`
+	// AutoResumeAfter is how long a contract's mark price has to stay
+	// fresh before the service lifts by itself the reduce-only its prices
+	// caused (AUTO_RESUME_AFTER, a minute at least); zero, the default,
+	// leaves every lift to a person (requirements §11.7).
+	AutoResumeAfter time.Duration `koanf:"auto_resume_after"`
 }
 
 func (s *settings) Validate() error {
-	return errors.Join(s.Postgres.Validate(), s.Kafka.Validate())
+	var resume error
+	if s.AutoResumeAfter != 0 && s.AutoResumeAfter < time.Minute {
+		resume = fmt.Errorf("AUTO_RESUME_AFTER is %s: zero (off) or a minute at least", s.AutoResumeAfter)
+	}
+	return errors.Join(s.Postgres.Validate(), s.Kafka.Validate(), resume)
 }
 
 func main() {
@@ -121,7 +131,9 @@ func setup(ctx context.Context, a *app.App) error {
 		Now:         time.Now,
 		Metrics:     application.NewMetrics(a.Metrics()),
 		Started:     time.Now(),
+		AutoResume:  cfg.AutoResumeAfter,
 	}
+	a.Logger().Info("reduce-only after a price outage", "auto_resume_after", cfg.AutoResumeAfter.String())
 	// The contract engine's order updates and trades, one at a time in
 	// order: a failure retries, never skips.
 	if err := bootstrap.BatchConsumerWith(ctx, a, cfg.Kafka, kafka.BatchOptions{
@@ -198,7 +210,7 @@ func recoverLoop(a *app.App, svc *application.Service) func(context.Context) err
 					a.Logger().InfoContext(ctx, "recovered", "step", name, "count", n)
 				}
 			}
-			if _, err := svc.ObserveReduceOnly(ctx); err != nil && ctx.Err() == nil {
+			if _, err := svc.ReviewReduceOnly(ctx); err != nil && ctx.Err() == nil {
 				a.Logger().WarnContext(ctx, "reduce-only check failed", "error", err)
 			}
 		}

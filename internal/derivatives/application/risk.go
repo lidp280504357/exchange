@@ -17,12 +17,35 @@ import (
 )
 
 // ReasonMarkStale is the degradation derivatives-service sets itself when a
-// mark price stops.
-const ReasonMarkStale = "MARK_PRICE_STALE"
+// contract's mark prices stop arriving; ReasonIndexSources is the one
+// market-data-service reports when it cannot compute them (risk.v1
+// SystemDegraded).
+const (
+	ReasonMarkStale    = "MARK_PRICE_STALE"
+	ReasonIndexSources = "INDEX_SOURCES"
+)
 
-// markGrace is how long after its start the service waits before a
-// missing mark price counts as stale.
-const markGrace = 30 * time.Second
+// markLost is how long a contract with open positions may go without a new
+// mark price, since the service's start at the earliest, before the
+// service itself puts it under reduce-only. A mark older than marks.MaxAge
+// already refuses the contract's orders and skips its margin checks, and
+// prices that cannot be computed are market-data-service's to report
+// after 10 seconds (§11.7): this is for the marks not arriving at all, so
+// it waits for more than a pause. At 10 seconds it took every candle
+// closing at 00:00 UTC for an outage once in a few days, and the contracts
+// then stayed reduce-only for weeks (2026-10-13, 2026-11-09).
+const markLost = time.Minute
+
+// lost reports whether a contract's last mark price, m, is older than
+// markLost, counting from the service's start for a contract that has had
+// none since.
+func (s *Service) lost(m ports.Mark) bool {
+	last := m.At
+	if last.Before(s.Started) {
+		last = s.Started
+	}
+	return s.Now().Sub(last) > markLost
+}
 
 // Monitor checks the margins at the mark prices (requirements §11.7; plan
 // §7.3 task 7), once per call (every second):
@@ -38,8 +61,9 @@ const markGrace = 30 * time.Second
 //     orders close them at the bankruptcy price (isolated) or the mark
 //     price (cross), 0.5% worse; after MaxLiquidationAttempts orders the
 //     rest is auto-deleveraged against the best-ranked counterparties;
-//   - a contract with open positions whose mark price is 10 seconds old is
-//     put under reduce-only (MARK_PRICE_STALE).
+//   - a contract whose mark price is over 10 seconds old is skipped, and
+//     with open positions and no new mark price for a minute (markLost) it
+//     is put under reduce-only (MARK_PRICE_STALE).
 func (s *Service) Monitor(ctx context.Context) error {
 	contracts, err := s.Instruments.Contracts(ctx)
 	if err != nil {
@@ -60,7 +84,7 @@ func (s *Service) Monitor(ctx context.Context) error {
 		}
 		m, fresh := s.Marks.Mark(c.Symbol)
 		if !fresh {
-			if len(open) > 0 && s.Now().Sub(s.Started) > markGrace {
+			if len(open) > 0 && s.lost(m) {
 				if err := s.OnDegraded(ctx, c.Symbol, ReasonMarkStale); err != nil {
 					return err
 				}

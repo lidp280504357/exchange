@@ -51,9 +51,13 @@ type Service struct {
 	Log      *slog.Logger
 	Now      func() time.Time
 	Metrics  *Metrics
-	// Started is when the service started: missing mark prices count as
-	// stale only some time after it.
+	// Started is when the service started: a contract's mark prices count
+	// as lost only some time after it.
 	Started time.Time
+	// AutoResume is how long a contract's mark price has to stay fresh
+	// before the service lifts by itself the reduce-only its prices caused
+	// (ReviewReduceOnly); zero leaves every lift to a person (§11.7).
+	AutoResume time.Duration
 	// FlattenWait bounds each of Flatten's waits for the engine (its
 	// cancels, a round's closing orders), FlattenPoll is how often it
 	// looks, FlattenPause how long it lets the marks and HOUSE's quotes
@@ -66,6 +70,10 @@ type Service struct {
 	// must not see a fill half booked.
 	fills sync.Mutex
 	last  lastPrices
+	// resuming are the contracts under reduce-only whose mark price is
+	// fresh, as ReviewReduceOnly last saw them.
+	resumeMu sync.Mutex
+	resuming map[string]freshRun
 }
 
 // Metrics of contract trading.
@@ -78,11 +86,15 @@ type Metrics struct {
 	// cleared.
 	Liquidations *prometheus.CounterVec
 	// ReduceOnlyFresh is 1 for a contract under reduce-only while its mark
-	// price is fresh (ObserveReduceOnly, review C70).
+	// price is fresh (ReviewReduceOnly, review C70).
 	ReduceOnlyFresh *prometheus.GaugeVec
 	// CrossOpenOldest is how long the oldest open cross liquidation has
 	// been open, in seconds (review C74 ②).
 	CrossOpenOldest prometheus.Gauge
+	// Degraded counts the times a contract went under reduce-only, by
+	// reason; Resumed the times one was lifted, by the service itself
+	// (AUTO_RESUME_AFTER) or by a person.
+	Degraded, Resumed *prometheus.CounterVec
 }
 
 // NewMetrics registers the metrics with reg.
@@ -110,13 +122,21 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 	}
 	m.ReduceOnlyFresh = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "derivatives_contract_reduce_only_mark_fresh",
-		Help: "1 while the contract is reduce-only although its mark price is fresh: lifting it is by hand (review C70).",
+		Help: "1 while the contract is reduce-only although its mark price is fresh: a person lifts it, or the service after AUTO_RESUME_AFTER when its prices caused it (review C70).",
 	}, []string{"symbol"})
 	m.CrossOpenOldest = prometheus.NewGauge(prometheus.GaugeOpts{
 		Name: "derivatives_cross_liquidation_open_oldest_seconds",
 		Help: "How long the oldest open cross liquidation has been open (0: none); a cross account being liquidated takes no opening order and lets nothing out.",
 	})
-	reg.MustRegister(m.Fills, m.Parked, m.Reconciled, m.LastReconcile, m.Liquidations, m.ReduceOnlyFresh, m.CrossOpenOldest)
+	m.Degraded = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "derivatives_contract_degraded_total", Help: "Times a contract was put under reduce-only, by reason.",
+	}, []string{"symbol", "reason"})
+	m.Resumed = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "derivatives_contract_resumed_total",
+		Help: "Times a contract's reduce-only was lifted: by the service after AUTO_RESUME_AFTER, or by a person.",
+	}, []string{"symbol", "by"})
+	reg.MustRegister(m.Fills, m.Parked, m.Reconciled, m.LastReconcile, m.Liquidations, m.ReduceOnlyFresh, m.CrossOpenOldest,
+		m.Degraded, m.Resumed)
 	return m
 }
 

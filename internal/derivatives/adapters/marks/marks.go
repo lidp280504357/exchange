@@ -11,8 +11,10 @@ import (
 	"github.com/skill/exchange/internal/derivatives/ports"
 )
 
-// MaxAge is how old a mark price may be and still count (§11.7: the mark
-// price timing out after 10 seconds degrades the contract).
+// MaxAge is how old a mark price may be and still count: an older one
+// refuses the contract's orders and skips its margin checks (§11.7). The
+// service puts the contract under reduce-only only after a minute without
+// a new one (application.Monitor).
 const MaxAge = 10 * time.Second
 
 // Book implements ports.Marks; it is safe for concurrent use.

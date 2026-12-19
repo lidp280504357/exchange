@@ -112,18 +112,18 @@ FROM derivatives.cross_liquidations ORDER BY started_at DESC LIMIT 20;
 两种情况会把合约置为只减仓（`derivatives.contract_states`），只收平仓单：
 
 - market-data-service 连续 10 秒算不出该合约的标记价（价源不足），发 `risk.events` 的 `SystemDegraded`，合约服务的消费组 `derivatives-service-risk` 收到后置位；
-- 合约服务自己发现：有未平仓位的合约，标记价已超过 10 秒没更新（服务启动 30 秒后才判断），原因 `MARK_PRICE_STALE`。
+- 合约服务自己发现：有未平仓位的合约已经 1 分钟没收到新的标记价（从服务启动算起），原因 `MARK_PRICE_STALE`。标记价超过 10 秒没更新时，该合约的下单（`DERIV_MARK_PRICE_UNAVAILABLE`）与保证金检查本来就停，所以这一条等得比一次停顿久。阈值原为 10 秒：UTC 零点全部周期的 K 线同时收盘，标记价会晚到几秒到十几秒，每隔几天误判一次，合约随即停在只减仓（2026-10-13 起 23 天、2026-11-09 起 40 天没人发现），2026-12-19 改为 1 分钟。
 
-"风控服务不可用"这一条暂不适用：合约服务不依赖 risk-service 做同步检查。标记价恢复后也**不会**自动解除（指标 `derivatives_contract_reduce_only_mark_fresh{symbol}` 在只减仓且标记价新鲜时为 1，恢复循环每 5 秒更新；告警 `DerivativesReduceOnlyWithFreshMark` 在持续 10 分钟时提醒去解除，审查 C70：2026-10-07 现货关闭约 30 秒让平台币永续只减仓了两天才被发现），需人工确认：管理后台「合约」页（权限 `derivatives.write`，标记价未恢复时按钮不可用，动作有审计事件 `admin.derivatives.reduce_only_lifted`），或命令行：
+"风控服务不可用"这一条暂不适用：合约服务不依赖 risk-service 做同步检查。解除有两条路。**自动**（`AUTO_RESUME_AFTER`，用户 2026-12-19 决定；不设或 0 为关闭，设则至少 1 分钟，测试服在 compose 里设 `3m`）：因价格缺失进入的只减仓（原因 `INDEX_SOURCES` 或 `MARK_PRICE_STALE`），恢复循环每 5 秒看一次，标记价连续新鲜满该时长就由合约服务解除，解除人记为 `auto:mark-fresh`（日志 `contract reduce-only lifted`；计数器 `derivatives_contract_degraded_total{symbol,reason}` 与 `derivatives_contract_resumed_total{symbol,by="service"|"person"}` 记每次进入与解除，服务重启归零）。中途标记价一断、同一合约的价格再次报失败、或恢复循环超过 30 秒没看，都重新计时；其他原因不自动解除；该时长留在 10 分钟以内，否则告警会先响。平台币永续的指数来自平台现货，现货安静一分钟就算不出、行情服务随即报 `INDEX_SOURCES`，一天几次，所以没人值守的环境必须开；开着时每次只减仓持续"价格缺失的时间 + 该时长"。**人工**（没开自动解除时的唯一办法，开着也随时可用；指标 `derivatives_contract_reduce_only_mark_fresh{symbol}` 在只减仓且标记价新鲜时为 1，恢复循环每 5 秒更新；告警 `DerivativesReduceOnlyWithFreshMark` 在持续 10 分钟时提醒去解除，审查 C70：2026-10-07 现货关闭约 30 秒让平台币永续只减仓了两天才被发现）：管理后台「合约」页（权限 `derivatives.write`，标记价未恢复时按钮不可用，动作有审计事件 `admin.derivatives.reduce_only_lifted`），或命令行：
 
 ```bash
 ssh exchange sudo docker exec exchange-infra-derivatives-service-1 /app/exchangectl derivatives states
 ssh exchange sudo docker exec exchange-infra-derivatives-service-1 /app/exchangectl derivatives resume BTC-USDT-PERP
 ```
 
-故障注入 `scripts/fault/contract-degrade.sh` 演练整个过程：切断 market-data-service 的外网 → 标记价报 `degraded` → 合约只减仓、开仓单被拒 → 恢复外网后仍只减仓（开仓单报 `DERIV_REDUCE_ONLY_MODE`）→ `resume` 后恢复。`scripts/fault/coinm-degrade.sh` 在币本位的 BTC-USD-PERP 上演练同一过程（BTC 保证金、整张开仓，合约不在 TRADING 时跳过）。
+故障注入 `scripts/fault/contract-degrade.sh` 演练整个过程：切断 market-data-service 的外网 → 标记价报 `degraded` → 合约只减仓、开仓单被拒 → 恢复外网后仍只减仓（开仓单报 `DERIV_REDUCE_ONLY_MODE`）→ `resume` 后恢复。`scripts/fault/coinm-degrade.sh` 在币本位的 BTC-USD-PERP 上演练同一过程（BTC 保证金、整张开仓，合约不在 TRADING 时跳过）；服务器设了 `AUTO_RESUME_AFTER` 时它不手工解除，而是等合约服务自己解除，并核对解除人是 `auto:mark-fresh`。
 
-部署会重启 market-data-service，标记价可能中断超过 10 秒，合约因此进入只减仓（2026-10-01 有一次 ETH-USDT-PERP 停在只减仓几个小时，直到端到端测试失败才发现）。`deploy/server-update.sh` 最后等 20 秒，解除部署期间开始、原因为 `INDEX_SOURCES` 或 `MARK_PRICE_STALE` 的只减仓，解除人记为 `deploy-<版本>`（`exchangectl` 读 `EXCHANGECTL_ACTOR`）；价源若真断了，10 秒后又会只减仓。端到端脚本自己造成的同样自己解除：`scripts/e2e/trading.sh` 关闭现货片刻会让平台币永续只减仓，结束时用同一口径解除关闭以后开始的（`lift_reduce_only`，解除人 `e2e-trading.sh`，B165）。其余部署之外开始的只减仓仍须人工解除（后台重开产品线时列出关闭期间开始的并可一键解除是 A92）。
+部署会重启 market-data-service，标记价可能中断超过 10 秒，合约因此进入只减仓（2026-10-01 有一次 ETH-USDT-PERP 停在只减仓几个小时，直到端到端测试失败才发现）。`deploy/server-update.sh` 最后等 20 秒，解除部署期间开始、原因为 `INDEX_SOURCES` 或 `MARK_PRICE_STALE` 的只减仓，解除人记为 `deploy-<版本>`（`exchangectl` 读 `EXCHANGECTL_ACTOR`）；价源若真断了，10 秒后又会只减仓。端到端脚本自己造成的同样自己解除：`scripts/e2e/trading.sh` 关闭现货片刻会让平台币永续只减仓，结束时用同一口径解除关闭以后开始的（`lift_reduce_only`，解除人 `e2e-trading.sh`，B165）。其余部署之外开始的只减仓：开了自动解除的等它，没开的仍须人工解除（后台重开产品线时列出关闭期间开始的并可一键解除是 A92）。
 
 ## 产品线开关（产品线开关设计 2026-10-07，批次 K1b）
 

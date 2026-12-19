@@ -206,6 +206,13 @@ services:
       INSTRUMENT_GRPC_ADDR: instrument-service:9184
       USER_GRPC_ADDR: user-service:9182
       MARKET_DATA_SERVICE_URL: http://market-data-service:8090
+      # A contract its prices put under reduce-only (INDEX_SOURCES,
+      # MARK_PRICE_STALE) resumes by itself once its mark price has been
+      # fresh this long; unset or 0, a person lifts it (requirements §11.7).
+      # Nobody watches the test server, and the platform coin's perpetuals
+      # lose their index whenever spot is quiet for a minute, several times
+      # a day (docs/runbook/derivatives.md).
+      AUTO_RESUME_AFTER: 3m
       # MARKET_MAKER_USER_IDS (zero fees: the simulated market's bots) comes from apps.env.
     depends_on:
       postgres: {condition: service_healthy}

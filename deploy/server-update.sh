@@ -33,7 +33,7 @@ apply_margin() {
 }
 
 # lift_deploy_degradations 解除部署期间开始的合约只减仓。部署会重启 market-data-service，标记价短暂中断，
-# 合约可能因此进入只减仓（INDEX_SOURCES、MARK_PRICE_STALE）；按阶段 3 的设计只减仓须由人解除，部署者就是这个人：
+# 合约可能因此进入只减仓（INDEX_SOURCES、MARK_PRICE_STALE）；只减仓由人解除（合约服务设了 AUTO_RESUME_AFTER 时也会在标记价新鲜满该时长后自己解除，测试服 3 分钟），部署不等，自己当这个人：
 # 等标记价恢复（行情接口 degraded 为 false）后解除，解除人记为本次部署。最多等三分钟、每 15 秒看一次：指数靠平台
 # 自己市场的合约（平台币永续）要等机器人重新成交才恢复，太早解除会再次进入只减仓（2026-10-02 因此停了一小时）。
 lift_deploy_degradations() {

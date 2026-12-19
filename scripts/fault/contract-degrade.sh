@@ -5,9 +5,11 @@
 # price of BTC-USDT-PERP, go stale; after 10 seconds without a mark
 # market-data-service reports SystemDegraded and derivatives-service puts
 # the contract under reduce-only. When Binance is back the mark price is
-# fresh again but the contract stays reduce-only until a person lifts it
-# (here exchangectl derivatives resume; the admin console does the same):
-# an opening order is refused before and accepted after. Needs
+# fresh again and the contract is still reduce-only: a person lifts it
+# (here exchangectl derivatives resume; the admin console does the same),
+# not waiting for the service's own lift where AUTO_RESUME_AFTER is set
+# (coinm-degrade.sh waits for that one). An opening order is refused
+# before and accepted after. Needs
 # derivatives.trading and market.reference_feed on; about five minutes;
 # the block is always lifted.
 set -euo pipefail
@@ -71,8 +73,8 @@ echo "ok   opening orders are refused ($(jq -r .code <<<"$BODY"))"
 echo "== Binance is back"
 unblock_egress market-data-service
 eventually 360 "the mark price is fresh again" fresh
-reduce_only || { echo "FAIL $SYMBOL left reduce-only by itself" >&2; exit 1; }
-echo "ok   $SYMBOL stays reduce-only until a person lifts it"
+reduce_only || { echo "FAIL $SYMBOL left reduce-only the moment its prices were back" >&2; exit 1; }
+echo "ok   $SYMBOL is still reduce-only with its prices back"
 bid
 expect 422 DERIV_REDUCE_ONLY_MODE "an opening bid is still refused"
 derivatives resume "$SYMBOL" | sed 's/^/     /'

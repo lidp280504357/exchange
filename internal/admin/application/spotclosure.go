@@ -15,7 +15,9 @@ import (
 // Closing spot halts the platform coin's spot pair, and its perpetuals,
 // whose index comes from it, go reduce-only as a stale index makes them;
 // opening spot again lifts nothing - a person decides the market is sound
-// (requirements §11.7). The product lines' card lists the contracts that
+// (requirements §11.7), unless derivatives-service lifts them itself some
+// minutes after their prices are back (its AUTO_RESUME_AFTER). The
+// product lines' card lists the contracts that
 // went reduce-only while spot was closed, still so, and lifts them
 // together (A92).
 

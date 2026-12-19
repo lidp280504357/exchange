@@ -433,55 +433,33 @@ func (s *Service) CrossUnrealizedPnL(ctx context.Context, userID, asset string) 
 	return s.crossUnrealized(ctx, s.Store.Read(), userID, asset)
 }
 
-// ObserveReduceOnly sets, for every contract not delisted, whether it is
-// under reduce-only while its mark price is fresh (the metric
-// derivatives_contract_reduce_only_mark_fresh), and returns how many are:
-// reduce-only is lifted by hand once the price is back (LiftReduceOnly),
-// and the alert DerivativesReduceOnlyWithFreshMark says when one has
-// waited for that 10 minutes (review C70: the platform coin's perpetuals
-// stayed reduce-only for two days after a 30-second spot closure).
-func (s *Service) ObserveReduceOnly(ctx context.Context) (int, error) {
-	contracts, err := s.Instruments.Contracts(ctx)
-	if err != nil {
-		return 0, err
-	}
-	states, err := s.Store.Read().Contracts().All(ctx)
-	if err != nil {
-		return 0, err
-	}
-	reduceOnly := map[string]bool{}
-	for _, st := range states {
-		reduceOnly[st.Symbol] = st.ReduceOnly
-	}
-	n := 0
-	for _, c := range contracts {
-		if c.Status == "DELISTED" {
-			s.Metrics.ReduceOnlyFresh.DeleteLabelValues(c.Symbol)
-			continue
-		}
-		_, fresh := s.Marks.Mark(c.Symbol)
-		v := 0.0
-		if reduceOnly[c.Symbol] && fresh {
-			v, n = 1, n+1
-		}
-		s.Metrics.ReduceOnlyFresh.WithLabelValues(c.Symbol).Set(v)
-	}
-	return n, nil
-}
-
 // OnDegraded puts a contract under reduce-only (risk.events
-// SystemDegraded, §11.7); a person lifts it.
+// SystemDegraded, §11.7; the service's own MARK_PRICE_STALE). A person
+// lifts it, or ReviewReduceOnly once its prices are back.
 func (s *Service) OnDegraded(ctx context.Context, symbol, reason string) error {
-	return s.Store.Tx(ctx, func(r ports.Repos) error {
-		changed, err := r.Contracts().Degrade(ctx, symbol, reason, s.Now())
-		if err == nil && changed {
-			s.Log.ErrorContext(ctx, "contract under reduce-only", "symbol", symbol, "reason", reason)
-		}
+	var changed bool
+	err := s.Store.Tx(ctx, func(r ports.Repos) error {
+		var err error
+		changed, err = r.Contracts().Degrade(ctx, symbol, reason, s.Now())
 		return err
 	})
+	if err != nil {
+		return err
+	}
+	// Under reduce-only already or not, its prices have failed again: the
+	// count towards lifting it starts anew (ReviewReduceOnly).
+	s.resumeMu.Lock()
+	delete(s.resuming, symbol)
+	s.resumeMu.Unlock()
+	if changed {
+		s.Metrics.Degraded.WithLabelValues(symbol, reason).Inc()
+		s.Log.ErrorContext(ctx, "contract under reduce-only", "symbol", symbol, "reason", reason)
+	}
+	return nil
 }
 
-// LiftReduceOnly ends a contract's reduce-only; by names the person.
+// LiftReduceOnly ends a contract's reduce-only; by names the person, or
+// is AutoResumeBy.
 func (s *Service) LiftReduceOnly(ctx context.Context, symbol, by string) (bool, error) {
 	var changed bool
 	err := s.Store.Tx(ctx, func(r ports.Repos) error {
@@ -490,6 +468,11 @@ func (s *Service) LiftReduceOnly(ctx context.Context, symbol, by string) (bool, 
 		return err
 	})
 	if changed {
+		who := "person"
+		if by == AutoResumeBy {
+			who = "service"
+		}
+		s.Metrics.Resumed.WithLabelValues(symbol, who).Inc()
 		s.Log.InfoContext(ctx, "contract reduce-only lifted", "symbol", symbol, "by", by)
 	}
 	return changed, err

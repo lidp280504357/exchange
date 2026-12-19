@@ -5,12 +5,15 @@
 # Binance's COIN-M mark price and the spot index both go stale; after 10
 # seconds without a mark market-data-service reports SystemDegraded and
 # derivatives-service puts the contract under reduce-only. When Binance is
-# back the mark price is fresh again but the contract stays reduce-only
-# until a person lifts it (exchangectl derivatives resume): an opening
-# order, in whole contracts against the user's BTC account, is refused
-# before and accepted after. Needs derivatives.trading, derivatives.coin_m
-# and market.reference_feed on and BTC-USD-PERP TRADING (skipped
-# otherwise); about five minutes; the block is always lifted.
+# back the mark price is fresh again and the contract is still
+# reduce-only. Where the service has AUTO_RESUME_AFTER it lifts the
+# contract itself once the mark price has been fresh that long, and the
+# drill waits for that; elsewhere a person does (exchangectl derivatives
+# resume). An opening order, in whole contracts against the user's BTC
+# account, is refused before and accepted after. Needs
+# derivatives.trading, derivatives.coin_m and market.reference_feed on and
+# BTC-USD-PERP TRADING (skipped otherwise); about five minutes and the
+# wait for the service's lift; the block is always lifted.
 set -euo pipefail
 # One drill at a time on the server (scripts/ops/lock.sh); task fault holds the lock for all of them.
 [[ -n ${OPS_LOCK_HELD:-} ]] || exec "$(dirname "$0")/../ops/lock.sh" run --owner "fault $(basename "$0")" -- bash "$0" "$@"
@@ -35,6 +38,15 @@ mark() { call GET "/v1/market/$SYMBOL/mark-price" "" && [[ $STATUS == 200 ]]; }
 fresh() { mark && jq -e '.mark_price != null and .degraded == false' <<<"$BODY" >/dev/null; }
 degraded() { mark && jq -e '.degraded == true' <<<"$BODY" >/dev/null; }
 reduce_only() { derivatives states | grep -Eq "^$SYMBOL +true "; }
+# seconds DURATION: a Go duration of hours, minutes and seconds (3m, 90s,
+# 1h30m) in seconds; 0 for none.
+seconds() {
+  local d=${1:-} n=0
+  [[ $d =~ ([0-9]+)h ]] && n=$((n + 10#${BASH_REMATCH[1]} * 3600))
+  [[ $d =~ ([0-9]+)m([0-9]|$) ]] && n=$((n + 10#${BASH_REMATCH[1]} * 60))
+  [[ $d =~ ([0-9]+)s ]] && n=$((n + 10#${BASH_REMATCH[1]}))
+  echo "$n"
+}
 
 echo "== a trader with 0.001 BTC in FUTURES"
 register "e2e-coindegrade-$RUN@example.com" "e2e-coindegrade-$RUN" "e2e coin degrade $RUN"
@@ -83,13 +95,29 @@ echo "ok   opening orders are refused ($(jq -r .code <<<"$BODY"))"
 echo "== Binance is back"
 unblock_egress market-data-service
 eventually 360 "the mark price is fresh again" fresh
-reduce_only || { echo "FAIL $SYMBOL left reduce-only by itself" >&2; exit 1; }
-echo "ok   $SYMBOL stays reduce-only until a person lifts it"
+reduce_only || { echo "FAIL $SYMBOL left reduce-only the moment its prices were back" >&2; exit 1; }
+echo "ok   $SYMBOL is still reduce-only with its prices back"
 bid
 expect 422 DERIV_REDUCE_ONLY_MODE "an opening bid is still refused"
-derivatives resume "$SYMBOL" | sed 's/^/     /'
 lifted() { ! reduce_only; }
-eventually 10 "reduce-only is lifted" lifted
+# Where the service lifts by itself, wait for that: the mark price fresh
+# for AUTO_RESUME_AFTER, and the lift its own. Elsewhere a person does it.
+resume=$(remote "sudo docker compose $COMPOSE_FILES exec -T derivatives-service printenv AUTO_RESUME_AFTER" 2>/dev/null || true)
+wait=$(seconds "$resume")
+if ((wait > 0)); then
+  deadline=$((SECONDS + wait + 120))
+  until lifted; do
+    ((SECONDS < deadline)) || { echo "FAIL $SYMBOL is still reduce-only $((wait + 120)) seconds after its prices were back" >&2; exit 1; }
+    sleep 10
+  done
+  # The states read once more: a failed read above looks like a lift.
+  by=$(derivatives states | awk -v s="$SYMBOL" '$1 == s && $2 == "false" {print $NF}' || true)
+  [[ $by == auto:mark-fresh ]] || { echo "FAIL $SYMBOL was lifted by '$by', not by the service" >&2; exit 1; }
+  echo "ok   reduce-only lifted by itself once the mark price had been fresh for $resume ($by)"
+else
+  derivatives resume "$SYMBOL" | sed 's/^/     /'
+  eventually 10 "reduce-only is lifted" lifted
+fi
 call GET "/v1/market/$SYMBOL/mark-price" ""
 bid
 expect 202 - "an opening bid is accepted again"

@@ -186,7 +186,7 @@ groups:
         for: 10m
         labels: {severity: warning}
         annotations:
-          summary: "{{ $labels.symbol }} has been reduce-only for 10 minutes while its mark price is fresh; reduce-only is lifted by hand: check why it was degraded, then lift it (the console's contracts page, or exchangectl derivatives resume {{ $labels.symbol }})"
+          summary: "{{ $labels.symbol }} has been reduce-only for 10 minutes while its mark price is fresh; the service does not lift this one by itself (AUTO_RESUME_AFTER is off, or its reason is not its prices): check why it was degraded, then lift it (the console's contracts page, or exchangectl derivatives resume {{ $labels.symbol }})"
           runbook: docs/runbook/derivatives.md
 
       - alert: DerivativesCrossLiquidationStuck

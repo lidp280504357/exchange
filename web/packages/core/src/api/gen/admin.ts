@@ -3352,8 +3352,9 @@ export interface paths {
          * Each perpetual contract's status, reduce-only state, mark price and open interest
          * @description Live from derivatives-service. A contract goes reduce-only by
          *     itself when its index or mark price fails (requirements §11.7:
-         *     risk.events SystemDegraded); only a person lifts it. Needs
-         *     derivatives.read.
+         *     risk.events SystemDegraded); a person lifts it, or
+         *     derivatives-service itself where AUTO_RESUME_AFTER is set, once
+         *     the mark price has stayed fresh that long. Needs derivatives.read.
          */
         get: operations["listContractStates"];
         put?: never;

@@ -60,7 +60,8 @@
 4. **HOUSE 额度**：每项的用途、调低/调高的影响与允许范围见 `market-maker.md`「运行时额度」；改动 250 毫秒内生效、不用重启。后台的额度卡接上前由运维按该节改。
 5. **上线检查清单**：insurance 项（各结算币基金 > 0）与 coin_m 项（`derivatives.coin_m` 不对所有人全局打开；带任何规则都算）都要绿——测试服现在 coin_m 项 FAIL 是对的。
 6. **站点与通知**：两站的合约菜单分 U 本位/币本位，行情列表的合约页签与「合约数据」板块（`/futures/data`：持仓量、多空比、主动买卖比、基差、资金费率历史、爆仓）对所有访客可见；帮助中心《永续合约入门》有币本位一节（简繁英）；强平预警、强平与 ADL 通知以结算币计，资金费结算通知默认不发（用户 2026-10-07 决定）。
-7. **演练与端到端**：`scripts/fault/coinm-liquidation.sh`（ASTRA-USD-PERP 上的强平与 ADL，上线前条件）、`coinm-degrade.sh`、`mark-source-outage.sh`（标记价断流约 10 秒后自算顶上、不降级）；端到端 `scripts/e2e/coinm.sh`、`funding.sh`（含币本位）。
+7. **只减仓的自动解除**：compose 里合约服务的 `AUTO_RESUME_AFTER`（测试服 `3m`）上线前定：保留（没人盯着也能恢复；要调就留在 10 分钟以内，否则告警 `DerivativesReduceOnlyWithFreshMark` 会先于它响），或去掉、恢复为需求 §11.7 原来的人工确认——那样必须先有采集端与告警 `DerivativesReduceOnlyWithFreshMark`（§1 步 9），否则平台币永续每天会停在只减仓几次、没人知道。
+8. **演练与端到端**：`scripts/fault/coinm-liquidation.sh`（ASTRA-USD-PERP 上的强平与 ADL，上线前条件）、`coinm-degrade.sh`、`mark-source-outage.sh`（标记价断流约 10 秒后自算顶上、不降级）；端到端 `scripts/e2e/coinm.sh`、`funding.sh`（含币本位）。
 
 ## 3. 演练
 

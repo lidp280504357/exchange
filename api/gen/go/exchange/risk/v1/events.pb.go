@@ -320,8 +320,9 @@ func (x *RiskActionTaken) GetRules() []string {
 
 // SystemDegraded reports that data derivatives trading depends on failed
 // (requirements §5.8, §11.7): the contract goes REDUCE_ONLY until a person
-// lifts it. market-data-service reports a contract whose mark price could
-// not be computed for 10 seconds.
+// lifts it, or derivatives-service itself once the mark price has stayed
+// fresh for its AUTO_RESUME_AFTER. market-data-service reports a contract
+// whose mark price could not be computed for 10 seconds.
 type SystemDegraded struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// INDEX_SOURCES: fewer index sources than required.
@@ -394,7 +395,9 @@ func (x *SystemDegraded) GetLastMarkAt() *timestamppb.Timestamp {
 }
 
 // SystemRecovered reports that a degraded contract's data is back. It is
-// informational: lifting REDUCE_ONLY stays a person's decision (§11.7).
+// informational: lifting REDUCE_ONLY is a person's decision (§11.7), or
+// derivatives-service's own once the mark price has stayed fresh for its
+// AUTO_RESUME_AFTER.
 type SystemRecovered struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Reason        string                 `protobuf:"bytes,1,opt,name=reason,proto3" json:"reason,omitempty"`
